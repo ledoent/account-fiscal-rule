@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- Copyright 2026 Ledo Enterprises
+     License LGPL-3.0 or later (https://www.gnu.org/licenses/lgpl). -->
+<odoo>
+    <record id="res_config_settings_view_form" model="ir.ui.view">
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="account.res_config_settings_view_form" />
+        <field name="arch" type="xml">
+            <xpath expr="//block[@id='invoicing_settings']" position="after">
+                <block
+                    title="Tax Exemptions (DocuSeal)"
+                    id="tax_exemption_docuseal_settings"
+                >
+                    <setting
+                        string="DocuSeal"
+                        help="Purchasers sign exemption certificates in DocuSeal. The webhook URL is /account_tax_exemption_docuseal/webhook, event form.completed."
+                    >
+                        <div class="content-group">
+                            <div class="row mt8">
+                                <label
+                                    for="tax_exemption_docuseal_url"
+                                    class="col-lg-4 o_light_label"
+                                />
+                                <field name="tax_exemption_docuseal_url" />
+                            </div>
+                            <div class="row">
+                                <label
+                                    for="tax_exemption_docuseal_token"
+                                    class="col-lg-4 o_light_label"
+                                />
+                                <field
+                                    name="tax_exemption_docuseal_token"
+                                    password="True"
+                                />
+                            </div>
+                            <div class="row">
+                                <label
+                                    for="tax_exemption_docuseal_template"
+                                    class="col-lg-4 o_light_label"
+                                />
+                                <field name="tax_exemption_docuseal_template" />
+                            </div>
+                            <div class="row">
+                                <label
+                                    for="tax_exemption_docuseal_secret"
+                                    class="col-lg-4 o_light_label"
+                                />
+                                <field
+                                    name="tax_exemption_docuseal_secret"
+                                    password="True"
+                                />
+                            </div>
+                        </div>
+                    </setting>
+                </block>
+            </xpath>
+        </field>
+    </record>
+</odoo>
