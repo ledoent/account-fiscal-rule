@@ -3,7 +3,7 @@
 import json
 import logging
 
-from odoo import http
+from odoo import SUPERUSER_ID, http
 from odoo.exceptions import UserError
 from odoo.http import request
 
@@ -22,7 +22,9 @@ class TaxExemptionDocusealWebhook(http.Controller):
     )
     def webhook(self, **kwargs):
         raw = request.httprequest.get_data()
-        client = request.env["account.tax.exemption.docuseal.client"].sudo()
+        # As OdooBot, not the public user: it authors the chatter and tracking.
+        env = request.env(user=SUPERUSER_ID)
+        client = env["account.tax.exemption.docuseal.client"]
         header = request.httprequest.headers.get("X-Docuseal-Signature")
         if not client.verify_signature(raw, header):
             return request.make_response("invalid signature", status=401)
@@ -42,7 +44,7 @@ class TaxExemptionDocusealWebhook(http.Controller):
             submission = client.get_submission(submission_id)
         except UserError:
             return request.make_response("docuseal unavailable", status=502)
-        cert = self._certificate_for(submission, submission_id)
+        cert = self._certificate_for(env, submission, submission_id)
         if not cert:
             _logger.info(
                 "DocuSeal submission %s is not a known certificate", submission_id
@@ -56,10 +58,10 @@ class TaxExemptionDocusealWebhook(http.Controller):
             return request.make_response("failed", status=502)
         return request.make_response(result, status=200)
 
-    def _certificate_for(self, submission, submission_id):
+    def _certificate_for(self, env, submission, submission_id):
         """The certificate this submission was started for, by both its
         submission id and the external id it was created with."""
-        Exemption = request.env["account.tax.exemption"].sudo()
+        Exemption = env["account.tax.exemption"]
         ids = {
             s.get("external_id")[len(EXTERNAL_ID_PREFIX) :]
             for s in submission.get("submitters") or []

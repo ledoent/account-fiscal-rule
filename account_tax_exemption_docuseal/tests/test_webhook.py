@@ -67,6 +67,10 @@ class TestWebhook(HttpCase):
         self.cert.invalidate_recordset()
         self.assertEqual(self.cert.state, "signed")
         self.assertEqual(self.cert.number, "12345678")
+        # Written as OdooBot, not the public user the route runs as.
+        authors = self.cert.message_ids.author_id
+        self.assertIn(self.env.ref("base.partner_root"), authors)
+        self.assertNotIn(self.env.ref("base.public_partner"), authors)
 
     def test_submission_completed_is_ignored(self):
         payload = {"event_type": "submission.completed", "data": {"id": 42}}
@@ -84,3 +88,31 @@ class TestWebhook(HttpCase):
     def test_docuseal_down_asks_for_a_retry(self):
         with mock.patch(f"{CLIENT}.get_submission", side_effect=UserError("down")):
             self.assertEqual(self._post(self._completed()).status_code, 502)
+
+    def test_bad_json_and_bad_ids(self):
+        body = b"not json"
+        headers = {
+            "Content-Type": "application/json",
+            "X-Docuseal-Signature": sign(body, int(time.time())),
+        }
+        self.assertEqual(
+            self.url_open(URL, data=body, headers=headers).status_code, 400
+        )
+        with mock.patch(f"{CLIENT}.get_submission") as get:
+            for submission_id in ("42abc", "", None, "../1"):
+                resp = self._post(self._completed(submission_id))
+                self.assertEqual(resp.text, "ignored")
+            get.assert_not_called()
+
+    def test_replay_after_reset_matches_nothing(self):
+        self.cert.action_mark_signed()
+        self.cert.action_reset_draft()
+        self.env.flush_all()
+        with (
+            mock.patch(
+                f"{CLIENT}.get_submission", return_value=submission(self.cert.id)
+            ),
+            mock.patch(f"{CLIENT}.download") as download,
+        ):
+            self.assertEqual(self._post(self._completed()).text, "unknown submission")
+        download.assert_not_called()
