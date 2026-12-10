@@ -1,6 +1,6 @@
 # Copyright 2026 Ledo Enterprises
 # License LGPL-3.0 or later (https://www.gnu.org/licenses/lgpl).
-from odoo import fields, models
+from odoo import api, fields, models
 
 
 class AccountTaxExemptionLine(models.Model):
@@ -21,3 +21,14 @@ class AccountTaxExemptionLine(models.Model):
             "A certificate has one number per state.",
         ),
     ]
+
+    # A valid certificate stays fully completed when its lines change directly.
+    @api.constrains("state_id", "number")
+    def _check_exemption_complete(self):
+        self.exemption_id._check_complete_when_valid()
+
+    def unlink(self):
+        exemptions = self.exemption_id
+        res = super().unlink()
+        exemptions._check_complete_when_valid()
+        return res

@@ -23,5 +23,6 @@
         "views/account_move_views.xml",
         "views/menus.xml",
     ],
+    "pre_init_hook": "pre_init_hook",
     "installable": True,
 }

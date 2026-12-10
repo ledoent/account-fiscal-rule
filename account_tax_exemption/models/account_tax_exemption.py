@@ -1,7 +1,7 @@
 # Copyright 2026 Ledo Enterprises
 # License LGPL-3.0 or later (https://www.gnu.org/licenses/lgpl).
 from odoo import Command, api, fields, models
-from odoo.exceptions import UserError, ValidationError
+from odoo.exceptions import AccessError, UserError, ValidationError
 
 
 class AccountTaxExemption(models.Model):
@@ -18,6 +18,18 @@ class AccountTaxExemption(models.Model):
     _inherit = ["mail.thread", "mail.activity.mixin"]
     _order = "partner_id, effective_date desc, id desc"
     _check_company_auto = True
+    # What a signature or upload integration may set through _ingest_signed.
+    _ingest_fields = (
+        "number",
+        "number_type",
+        "signer_name",
+        "signed_date",
+        "effective_date",
+        "expiry_date",
+        "reason_id",
+        "state_ids",
+        "line_ids",
+    )
 
     name = fields.Char(compute="_compute_name", store=True)
     partner_id = fields.Many2one(
@@ -131,11 +143,24 @@ class AccountTaxExemption(models.Model):
     def create(self, vals_list):
         for vals in vals_list:
             self._commercial_partner_vals(vals)
+            if vals.get("state") == "valid":
+                self._check_can_validate()
         return super().create(vals_list)
 
     def write(self, vals):
         self._commercial_partner_vals(vals)
+        if vals.get("state") == "valid":
+            self._check_can_validate()
         return super().write(vals)
+
+    def _check_can_validate(self):
+        """Accepting a certificate is the seller's review step: a manager's."""
+        if not (
+            self.env.su or self.env.user.has_group("account.group_account_manager")
+        ):
+            raise AccessError(
+                self.env._("Only an accounting manager can validate a certificate.")
+            )
 
     def _commercial_partner_vals(self, vals):
         if vals.get("partner_id"):
@@ -150,7 +175,7 @@ class AccountTaxExemption(models.Model):
                     self.env._("Effective date must be on or before the expiry date.")
                 )
 
-    @api.constrains("state", "reason_id", "state_ids", "number")
+    @api.constrains("state", "reason_id", "state_ids", "number", "line_ids")
     def _check_complete_when_valid(self):
         for rec in self.filtered(lambda r: r.state == "valid"):
             missing = rec._missing_for_validation()
@@ -171,8 +196,23 @@ class AccountTaxExemption(models.Model):
             missing.append(self.env._("a reason"))
         if not self.state_ids:
             missing.append(self.env._("a state covered"))
-        if self.reason_id.number_required and not self.number and not self.line_ids:
-            missing.append(self.env._("an exemption number"))
+        if self.reason_id.number_required and not self.number:
+            unnumbered = self.state_ids - self.line_ids.state_id
+            if unnumbered:
+                missing.append(
+                    self.env._(
+                        "an exemption number for %(states)s",
+                        states=", ".join(unnumbered.mapped("code")),
+                    )
+                )
+        stray = self.line_ids.state_id - self.state_ids
+        if stray:
+            missing.append(
+                self.env._(
+                    "%(states)s among the states covered, or no number for it",
+                    states=", ".join(stray.mapped("code")),
+                )
+            )
         return missing
 
     # Actions
@@ -180,23 +220,29 @@ class AccountTaxExemption(models.Model):
     def action_mark_signed(self):
         self.filtered(lambda r: r.state == "draft").write({"state": "signed"})
 
-    def action_validate(self):
-        for rec in self:
-            missing = rec._missing_for_validation()
-            if missing:
-                raise UserError(
-                    self.env._(
-                        "%(name)s is missing %(missing)s.",
-                        name=rec.display_name,
-                        missing=", ".join(missing),
-                    )
+    def _check_state(self, allowed, action):
+        wrong = self.filtered(lambda r: r.state not in allowed)
+        if wrong:
+            raise UserError(
+                self.env._(
+                    "%(name)s is %(state)s and cannot be %(action)s.",
+                    name=wrong[0].display_name,
+                    state=wrong[0].state,
+                    action=action,
                 )
+            )
+
+    def action_validate(self):
+        # Completeness is _check_complete_when_valid's, on the write.
+        self._check_state(("draft", "signed"), self.env._("validated"))
         self.write({"state": "valid"})
 
     def action_revoke(self):
+        self._check_state(("valid",), self.env._("revoked"))
         self.write({"state": "revoked"})
 
     def action_reset_draft(self):
+        self._check_state(("signed", "expired", "revoked"), self.env._("reset"))
         self.write({"state": "draft"})
 
     def action_request_signature(self):
@@ -230,11 +276,11 @@ class AccountTaxExemption(models.Model):
         """Record a certificate the purchaser completed elsewhere.
 
         The entry point for signature and upload integrations: ``values`` are
-        fields read from the signed document. The result is ``signed``, never
-        ``valid``; a person accepts it.
+        fields read from the signed document, limited to ``_ingest_fields``.
+        The result is ``signed``, never ``valid``; a person accepts it.
         """
         self.ensure_one()
-        vals = dict(values)
+        vals = {k: v for k, v in values.items() if k in self._ingest_fields}
         if document:
             vals.update(document=document, document_filename=filename)
         if self.state == "draft":
@@ -254,17 +300,19 @@ class AccountTaxExemption(models.Model):
         self.ensure_one()
         if self.scope != "single":
             return False
-        moves = self.move_ids.filtered(lambda m: m.state == "posted")
+        moves = self.move_ids.filtered(
+            lambda m: m.state == "posted" and m.move_type != "out_refund"
+        )
         if exclude_move:
             moves -= exclude_move
         return bool(moves)
 
     @api.model
-    def _resolve(self, partner, state, date, company=None, exclude_move=None):
-        """The valid certificate exempting ``partner`` in ``state`` on ``date``.
+    def _applicable(self, partner, state, date, company=None, exclude_move=None):
+        """Every valid certificate exempting ``partner`` in ``state`` on ``date``.
 
-        Blanket certificates win over single-purchase ones, then the most
-        recent. Returns an empty recordset when nothing applies.
+        A certificate of the company, of a parent company (branches inherit),
+        or of none applies, as the record rule allows.
         """
         if not partner or not state or not date:
             return self.browse()
@@ -278,12 +326,20 @@ class AccountTaxExemption(models.Model):
                 "|",
                 ("expiry_date", "=", False),
                 ("expiry_date", ">=", date),
-                ("company_id", "in", [company.id, False]),
+                "|",
+                ("company_id", "=", False),
+                ("company_id", "parent_of", company.id),
             ]
         )
-        candidates = candidates.filtered(
+        return candidates.filtered(
             lambda c: not c._is_consumed(exclude_move=exclude_move)
         )
+
+    @api.model
+    def _resolve(self, partner, state, date, company=None, exclude_move=None):
+        """The certificate to use: blanket before single-purchase, then the
+        most recent. Empty when nothing applies."""
+        candidates = self._applicable(partner, state, date, company, exclude_move)
         return candidates.sorted(
             lambda c: (c.scope == "blanket", c.effective_date, c.id), reverse=True
         )[:1]
