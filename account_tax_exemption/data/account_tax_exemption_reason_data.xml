@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Copyright 2026 Ledo Enterprises
+     License LGPL-3.0 or later (https://www.gnu.org/licenses/lgpl). -->
+<!-- Letters A to M are the reasons on the Streamlined Sales Tax Certificate of
+     Exemption (F was split into F religious / M educational from 2018); N is
+     Avalara's local government code. Avalara entity use codes share the letters. -->
+<odoo noupdate="1">
+    <record id="reason_a" model="account.tax.exemption.reason">
+        <field name="code">A</field>
+        <field name="name">Federal government</field>
+        <field name="sequence">10</field>
+        <field name="report_category">government</field>
+        <field name="number_required" eval="False" />
+    </record>
+    <record id="reason_b" model="account.tax.exemption.reason">
+        <field name="code">B</field>
+        <field name="name">State government</field>
+        <field name="sequence">20</field>
+        <field name="report_category">government</field>
+        <field name="number_required" eval="False" />
+    </record>
+    <record id="reason_c" model="account.tax.exemption.reason">
+        <field name="code">C</field>
+        <field name="name">Tribal government</field>
+        <field name="sequence">30</field>
+        <field name="report_category">government</field>
+        <field name="number_required" eval="False" />
+    </record>
+    <record id="reason_d" model="account.tax.exemption.reason">
+        <field name="code">D</field>
+        <field name="name">Foreign diplomat</field>
+        <field name="sequence">40</field>
+        <field name="report_category">government</field>
+    </record>
+    <record id="reason_e" model="account.tax.exemption.reason">
+        <field name="code">E</field>
+        <field name="name">Charitable organization</field>
+        <field name="sequence">50</field>
+        <field name="report_category">exempt_organization</field>
+    </record>
+    <record id="reason_f" model="account.tax.exemption.reason">
+        <field name="code">F</field>
+        <field name="name">Religious organization</field>
+        <field name="sequence">60</field>
+        <field name="report_category">exempt_organization</field>
+    </record>
+    <record id="reason_g" model="account.tax.exemption.reason">
+        <field name="code">G</field>
+        <field name="name">Resale</field>
+        <field name="sequence">70</field>
+        <field name="report_category">resale</field>
+    </record>
+    <record id="reason_h" model="account.tax.exemption.reason">
+        <field name="code">H</field>
+        <field name="name">Agricultural production</field>
+        <field name="sequence">80</field>
+        <field name="report_category">agriculture</field>
+    </record>
+    <record id="reason_i" model="account.tax.exemption.reason">
+        <field name="code">I</field>
+        <field name="name">Industrial production / manufacturing</field>
+        <field name="sequence">90</field>
+        <field name="report_category">manufacturing</field>
+    </record>
+    <record id="reason_j" model="account.tax.exemption.reason">
+        <field name="code">J</field>
+        <field name="name">Direct pay permit</field>
+        <field name="sequence">100</field>
+        <field name="report_category">direct_pay</field>
+    </record>
+    <record id="reason_k" model="account.tax.exemption.reason">
+        <field name="code">K</field>
+        <field name="name">Direct mail</field>
+        <field name="sequence">110</field>
+        <field name="report_category">other</field>
+    </record>
+    <record id="reason_l" model="account.tax.exemption.reason">
+        <field name="code">L</field>
+        <field name="name">Other</field>
+        <field name="sequence">120</field>
+        <field name="report_category">other</field>
+    </record>
+    <record id="reason_m" model="account.tax.exemption.reason">
+        <field name="code">M</field>
+        <field name="name">Educational organization</field>
+        <field name="sequence">130</field>
+        <field name="report_category">exempt_organization</field>
+    </record>
+    <record id="reason_n" model="account.tax.exemption.reason">
+        <field name="code">N</field>
+        <field name="name">Local government</field>
+        <field name="sequence">140</field>
+        <field name="report_category">government</field>
+        <field name="number_required" eval="False" />
+    </record>
+</odoo>
