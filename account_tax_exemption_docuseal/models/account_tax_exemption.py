@@ -1,6 +1,7 @@
 # Copyright 2026 Ledo Enterprises
 # License LGPL-3.0 or later (https://www.gnu.org/licenses/lgpl).
-import re
+import logging
+from contextlib import suppress
 from datetime import datetime, timezone
 
 from odoo import fields, models
@@ -8,6 +9,8 @@ from odoo.exceptions import UserError
 from odoo.tools.binary import BinaryBytes
 
 from .docuseal_client import PARAM_TEMPLATE
+
+_logger = logging.getLogger(__name__)
 
 # Template field names. Pre-filled on the way out; read back on completion.
 # A field the template lacks is skipped.
@@ -38,7 +41,10 @@ class AccountTaxExemption(models.Model):
         help="Template id for this certificate. Empty uses the default.",
     )
     docuseal_submission_id = fields.Char(readonly=True, copy=False, index=True)
+    # A bearer link: whoever holds it signs as the purchaser. Only invoicing
+    # users read certificates at all, so the field needs no group of its own.
     docuseal_sign_url = fields.Char(string="Signing Page", readonly=True, copy=False)
+    docuseal_completed_at = fields.Datetime(readonly=True, copy=False)
 
     def _docuseal_template(self):
         self.ensure_one()
@@ -92,14 +98,28 @@ class AccountTaxExemption(models.Model):
         if self.state != "draft":
             raise UserError(self.env._("Only a draft certificate can be sent."))
         client = self.env["account.tax.exemption.docuseal.client"]
-        submitter = client.create_submission(
-            self._docuseal_template(), self._docuseal_submitter()
-        )
-        slug = submitter.get("slug")
+        template, submitter = self._docuseal_template(), self._docuseal_submitter()
+        if self.docuseal_submission_id:
+            # Sending again replaces the earlier request rather than orphaning
+            # its live link. One already gone from DocuSeal is no obstacle: its
+            # webhook no longer matches this certificate either way.
+            try:
+                client.archive_submission(self.docuseal_submission_id)
+            except UserError as err:
+                _logger.warning(
+                    "Could not archive DocuSeal submission %s: %s",
+                    self.docuseal_submission_id,
+                    err,
+                )
+        created = client.create_submission(template, submitter)
+        slug = created.get("slug")
+        if not created.get("submission_id") or not slug:
+            raise UserError(self.env._("DocuSeal did not create a submission."))
         self.write(
             {
-                "docuseal_submission_id": str(submitter.get("submission_id") or ""),
-                "docuseal_sign_url": slug and f"{client._base_url()}/s/{slug}",
+                "docuseal_submission_id": str(created["submission_id"]),
+                "docuseal_sign_url": f"{client._base_url()}/s/{slug}",
+                "docuseal_completed_at": False,
             }
         )
         self.message_post(body=self.env._("Sent to the purchaser to sign in DocuSeal."))
@@ -113,13 +133,26 @@ class AccountTaxExemption(models.Model):
             "target": "new",
         }
 
+    def action_reset_draft(self):
+        res = super().action_reset_draft()
+        # The old submission is finished; a replay of its webhook must not match.
+        self.write(
+            {
+                "docuseal_submission_id": False,
+                "docuseal_sign_url": False,
+                "docuseal_completed_at": False,
+            }
+        )
+        return res
+
     def _docuseal_complete(self, submission):
         """File a completed submission, re-read from the API, never the webhook.
 
-        Returns ``stored``, ``already`` or ``incomplete``.
+        Returns ``stored``, ``already`` or ``incomplete``. A certificate marked
+        signed by hand while it waited still gets the document.
         """
         self.ensure_one()
-        if self.state != "draft":
+        if self.docuseal_completed_at or self.state not in ("draft", "signed"):
             return "already"
         submitters = submission.get("submitters") or []
         done = [s for s in submitters if s.get("completed_at")]
@@ -138,6 +171,7 @@ class AccountTaxExemption(models.Model):
             document=BinaryBytes(document),
             filename=f"{self.name or 'certificate'}.pdf",
         )
+        self.docuseal_completed_at = fields.Datetime.now()
         attachments = []
         if submission.get("audit_log_url"):
             attachments.append(
@@ -166,9 +200,11 @@ class AccountTaxExemption(models.Model):
     @staticmethod
     def _docuseal_date(value):
         text = str(value).strip()
-        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
-            return text
-        for fmt in ("%m/%d/%Y", "%d/%m/%Y", "%Y-%m-%dT%H:%M:%S.%fZ"):
+        with suppress(ValueError):
+            # A date, or a datetime with or without fractions and offset.
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            return parsed.date().isoformat()
+        for fmt in ("%m/%d/%Y", "%d/%m/%Y"):
             try:
                 parsed = datetime.strptime(text, fmt).replace(tzinfo=timezone.utc)
                 return parsed.date().isoformat()

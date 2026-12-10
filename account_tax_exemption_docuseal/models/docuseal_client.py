@@ -57,12 +57,19 @@ class TaxExemptionDocusealClient(models.AbstractModel):
                 allow_redirects=False,
             )
             response.raise_for_status()
-        except requests.exceptions.RequestException as err:
+            # An API answer is never a redirect: a 3xx means a wrong URL
+            # (http for https, or the wrong host), not success.
+            if 300 <= response.status_code < 400:
+                raise requests.exceptions.HTTPError(
+                    f"unexpected redirect ({response.status_code}) to "
+                    f"{response.headers.get('Location')}"
+                )
+            return response.json() if response.content else {}
+        except (requests.exceptions.RequestException, ValueError) as err:
             _logger.warning("DocuSeal %s %s failed: %s", method, path, err)
             raise UserError(
                 self.env._("DocuSeal request failed: %(err)s", err=err)
             ) from err
-        return response.json() if response.content else {}
 
     def create_submission(self, template_id, submitter):
         """Create a one-signer submission. Returns the created submitter."""
@@ -79,6 +86,10 @@ class TaxExemptionDocusealClient(models.AbstractModel):
 
     def get_submission(self, submission_id):
         return self._request("GET", f"/api/submissions/{int(submission_id)}")
+
+    def archive_submission(self, submission_id):
+        """Archive a submission, so its signing link stops working."""
+        return self._request("DELETE", f"/api/submissions/{int(submission_id)}")
 
     def download(self, url):
         """Fetch a document DocuSeal links to, from the DocuSeal host only.

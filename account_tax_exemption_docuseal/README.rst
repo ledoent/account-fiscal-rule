@@ -65,7 +65,10 @@ Configuration
    **form.completed** event only, and copy its signing secret.
 3. In *Settings > Invoicing > Tax Exemptions (DocuSeal)*, set the
    DocuSeal URL, an API token, the default template id and the webhook
-   secret. Every webhook is refused until the secret is set.
+   secret. Every webhook is refused until the secret is set. The URL
+   must be DocuSeal's public address (its ``HOST``), not an internal
+   service name: DocuSeal builds document links on that host, and the
+   module downloads only from the configured one.
 
 Usage
 =====

@@ -9,6 +9,12 @@
             ref="account_tax_exemption.account_tax_exemption_view_form"
         />
         <field name="arch" type="xml">
+            <button name="action_mark_signed" position="attributes">
+                <!-- While a request is out, the webhook marks it signed. -->
+                <attribute
+                    name="invisible"
+                >state != 'draft' or docuseal_submission_id</attribute>
+            </button>
             <button name="action_request_signature" position="after">
                 <button
                     name="action_open_docuseal"

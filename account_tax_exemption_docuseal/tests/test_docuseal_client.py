@@ -133,3 +133,97 @@ class TestDocusealClient(TransactionCase):
         result = self.cert._docuseal_complete(submission(self.cert.id, completed=False))
         self.assertEqual(result, "incomplete")
         self.assertEqual(self.cert.state, "draft")
+
+    def test_request_refuses_redirects_and_non_json(self):
+        redirect = mock.Mock(status_code=301, content=b"", headers={"Location": BASE})
+        html = mock.Mock(status_code=200, content=b"<html>")
+        html.json.side_effect = ValueError("not json")
+        for resp in (redirect, html):
+            resp.raise_for_status.return_value = None
+            with (
+                mock.patch(f"{MODULE}.requests.request", return_value=resp),
+                self.assertRaises(UserError),
+            ):
+                self.client.get_submission(42)
+
+    def test_request_again_archives_the_earlier_submission(self):
+        self.cert.docuseal_submission_id = "41"
+        with (
+            mock.patch(f"{CLIENT}.archive_submission") as archive,
+            mock.patch(
+                f"{CLIENT}.create_submission",
+                return_value={"submission_id": 42, "slug": "New"},
+            ),
+        ):
+            self.cert.action_request_signature()
+        archive.assert_called_once_with("41")
+        self.assertEqual(self.cert.docuseal_submission_id, "42")
+        # One DocuSeal no longer has does not block a fresh request.
+        with (
+            mock.patch(f"{CLIENT}.archive_submission", side_effect=UserError("404")),
+            mock.patch(
+                f"{CLIENT}.create_submission",
+                return_value={"submission_id": 43, "slug": "Newer"},
+            ),
+        ):
+            self.cert.action_request_signature()
+        self.assertEqual(self.cert.docuseal_submission_id, "43")
+
+    def test_request_needs_a_submission_back(self):
+        with (
+            mock.patch(f"{CLIENT}.create_submission", return_value={}),
+            self.assertRaises(UserError),
+        ):
+            self.cert.action_request_signature()
+        self.assertFalse(self.cert.docuseal_submission_id)
+
+    def test_marked_signed_still_gets_the_document(self):
+        self.cert.docuseal_submission_id = "42"
+        self.cert.action_mark_signed()
+        with mock.patch(f"{CLIENT}.download", return_value=b"%PDF-1.7"):
+            self.assertEqual(
+                self.cert._docuseal_complete(submission(self.cert.id)), "stored"
+            )
+            self.assertTrue(self.cert.document)
+            self.assertEqual(
+                self.cert._docuseal_complete(submission(self.cert.id)), "already"
+            )
+
+    def test_reset_forgets_the_submission(self):
+        self.cert.write(
+            {"docuseal_submission_id": "42", "docuseal_sign_url": f"{BASE}/s/x"}
+        )
+        self.cert.action_mark_signed()
+        self.cert.action_reset_draft()
+        self.assertFalse(self.cert.docuseal_submission_id)
+        self.assertFalse(self.cert.docuseal_sign_url)
+
+    def test_complete_falls_back_to_the_first_document(self):
+        sub = submission(self.cert.id)
+        del sub["combined_document_url"], sub["audit_log_url"]
+        sub["documents"] = [{"url": f"{BASE}/file/doc.pdf"}]
+        with mock.patch(f"{CLIENT}.download", return_value=b"%PDF-1.7") as download:
+            self.assertEqual(self.cert._docuseal_complete(sub), "stored")
+        download.assert_called_once_with(f"{BASE}/file/doc.pdf")
+
+    def test_complete_without_a_document_fails(self):
+        sub = submission(self.cert.id)
+        del sub["combined_document_url"]
+        with (
+            mock.patch(f"{CLIENT}.download") as download,
+            self.assertRaises(UserError),
+        ):
+            self.cert._docuseal_complete(sub)
+        download.assert_not_called()
+        self.assertEqual(self.cert.state, "draft")
+
+    def test_docuseal_date(self):
+        for raw in (
+            "2026-12-09",
+            "12/09/2026",
+            "2026-12-09T10:00:00Z",
+            "2026-12-09T10:00:00.123Z",
+            "2026-12-09T10:00:00+00:00",
+        ):
+            self.assertEqual(self.cert._docuseal_date(raw), "2026-12-09", raw)
+        self.assertFalse(self.cert._docuseal_date("next week"))
