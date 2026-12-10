@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Copyright 2026 Ledo Enterprises
+     License LGPL-3.0 or later (https://www.gnu.org/licenses/lgpl). -->
+<odoo>
+    <record id="account_tax_exemption_view_form" model="ir.ui.view">
+        <field name="model">account.tax.exemption</field>
+        <field
+            name="inherit_id"
+            ref="account_tax_exemption.account_tax_exemption_view_form"
+        />
+        <field name="arch" type="xml">
+            <button name="action_mark_signed" position="attributes">
+                <!-- While a request is out, the webhook marks it signed. -->
+                <attribute
+                    name="invisible"
+                >state != 'draft' or docuseal_submission_id</attribute>
+            </button>
+            <button name="action_request_signature" position="after">
+                <button
+                    name="action_open_docuseal"
+                    type="object"
+                    string="Open Signing Page"
+                    invisible="not docuseal_sign_url or state != 'draft'"
+                />
+            </button>
+            <group name="validity" position="inside">
+                <field name="docuseal_template_id" readonly="state != 'draft'" />
+                <field
+                    name="docuseal_submission_id"
+                    invisible="not docuseal_submission_id"
+                />
+                <field name="docuseal_sign_url" invisible="1" />
+            </group>
+        </field>
+    </record>
+</odoo>

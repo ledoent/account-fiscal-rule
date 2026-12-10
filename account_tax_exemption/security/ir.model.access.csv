@@ -1,0 +1,8 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_account_tax_exemption_invoice,account.tax.exemption invoice,model_account_tax_exemption,account.group_account_invoice,1,1,1,0
+access_account_tax_exemption_manager,account.tax.exemption manager,model_account_tax_exemption,account.group_account_manager,1,1,1,1
+access_account_tax_exemption_line_invoice,account.tax.exemption.line invoice,model_account_tax_exemption_line,account.group_account_invoice,1,1,1,1
+access_account_tax_exemption_reason_user,account.tax.exemption.reason user,model_account_tax_exemption_reason,base.group_user,1,0,0,0
+access_account_tax_exemption_reason_manager,account.tax.exemption.reason manager,model_account_tax_exemption_reason,account.group_account_manager,1,1,1,1
+access_account_tax_exemption_state_group_user,account.tax.exemption.state.group user,model_account_tax_exemption_state_group,base.group_user,1,0,0,0
+access_account_tax_exemption_state_group_manager,account.tax.exemption.state.group manager,model_account_tax_exemption_state_group,account.group_account_manager,1,1,1,1
