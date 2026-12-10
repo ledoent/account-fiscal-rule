@@ -22,6 +22,7 @@
                     <button
                         name="action_validate"
                         type="object"
+                        groups="account.group_account_manager"
                         string="Validate"
                         class="btn-primary"
                         invisible="state not in ('draft', 'signed')"
@@ -29,6 +30,7 @@
                     <button
                         name="action_revoke"
                         type="object"
+                        groups="account.group_account_manager"
                         string="Revoke"
                         invisible="state != 'valid'"
                     />

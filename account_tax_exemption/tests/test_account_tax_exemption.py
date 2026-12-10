@@ -3,8 +3,8 @@
 from datetime import timedelta
 
 from odoo import fields
-from odoo.exceptions import UserError, ValidationError
-from odoo.tests import tagged
+from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.tests import new_test_user, tagged
 from odoo.tools.binary import BinaryBytes
 
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
@@ -62,13 +62,21 @@ class TestAccountTaxExemption(AccountTestInvoicingCommon):
         with self.assertRaises(ValidationError):
             cert.write({"state_ids": [(5, 0, 0)]})
 
-    def test_per_state_number_satisfies_number(self):
+    def test_per_state_numbers_must_cover_every_state(self):
         cert = self._certificate(
             number=False, line_ids=[(0, 0, {"state_id": self.nj.id, "number": "NJ-1"})]
         )
+        # PA is covered but has no number.
+        with self.assertRaises(UserError) as raised:
+            cert.action_validate()
+        self.assertIn("PA", str(raised.exception))
+        cert.line_ids = [(0, 0, {"state_id": self.pa.id, "number": "PA-1"})]
         cert.action_validate()
         self.assertEqual(cert._number_for_state(self.nj), "NJ-1")
-        self.assertFalse(cert._number_for_state(self.pa))
+        self.assertEqual(cert._number_for_state(self.pa), "PA-1")
+        # Deleting a line directly cannot leave a valid certificate incomplete.
+        with self.assertRaises(ValidationError):
+            cert.line_ids.filtered(lambda line: line.state_id == self.pa).unlink()
 
     def test_dates(self):
         with self.assertRaises(ValidationError):
@@ -176,4 +184,158 @@ class TestAccountTaxExemption(AccountTestInvoicingCommon):
         action = self.contact.action_view_tax_exemptions()
         self.assertEqual(
             action["domain"], [("partner_id", "=", self.company_partner.id)]
+        )
+
+    def _invoice(self, partner=None, invoice_date=None, **kwargs):
+        return self.init_invoice(
+            "out_invoice",
+            partner=partner or self.contact,
+            invoice_date=invoice_date or self.today,
+            products=self.product_a,
+            **kwargs,
+        )
+
+    def test_single_use_cannot_post_twice(self):
+        cert = self._certificate(scope="single")
+        cert.action_validate()
+        first, second = self._invoice(), self._invoice()
+        self.assertEqual(first.tax_exemption_id, cert)
+        self.assertEqual(second.tax_exemption_id, cert)
+        first.action_post()
+        with self.assertRaises(UserError) as raised:
+            second.action_post()
+        self.assertIn("already be used", str(raised.exception))
+
+    def test_post_refuses_a_revoked_certificate(self):
+        cert = self._certificate()
+        cert.action_validate()
+        invoice = self._invoice()
+        cert.action_revoke()
+        self.assertEqual(invoice.tax_exemption_id, cert)
+        with self.assertRaises(UserError):
+            invoice.action_post()
+
+    def test_post_checks_the_date_posting_sets(self):
+        cert = self._certificate()
+        cert.action_validate()
+        invoice = self._invoice()
+        invoice.invoice_date = False
+        self.assertEqual(invoice.tax_exemption_id, cert)
+        # Expired before the invoice date that posting will give it (today).
+        cert.expiry_date = self.today - timedelta(days=1)
+        with self.assertRaises(UserError):
+            invoice.action_post()
+
+    def test_post_refuses_a_certificate_for_another_state(self):
+        cert = self._certificate(state_ids=[(6, 0, [self.nj.id])])
+        cert.action_validate()
+        invoice = self._invoice()
+        self.assertFalse(invoice.tax_exemption_id)
+        invoice.tax_exemption_id = cert
+        with self.assertRaises(UserError):
+            invoice.action_post()
+
+    def test_posted_snapshot_is_frozen(self):
+        cert = self._certificate()
+        cert.action_validate()
+        invoice = self._invoice()
+        invoice.action_post()
+        with self.assertRaises(UserError):
+            invoice.tax_exemption_number = "OTHER"
+        with self.assertRaises(UserError):
+            invoice.tax_exemption_id = False
+
+    def test_credit_note_keeps_the_invoice_exemption(self):
+        cert = self._certificate(scope="single")
+        cert.action_validate()
+        invoice = self._invoice()
+        invoice.action_post()
+        refund = invoice._reverse_moves()
+        self.assertEqual(refund.tax_exemption_id, cert)
+        self.assertEqual(refund.tax_exemption_number, "12345678")
+        refund.action_post()
+        self.assertEqual(refund.state, "posted")
+
+    def test_invoice_takes_the_ship_to_state_number(self):
+        cert = self._certificate(
+            line_ids=[(0, 0, {"state_id": self.nj.id, "number": "NJ-1"})]
+        )
+        cert.action_validate()
+        delivery = self.env["res.partner"].create(
+            {
+                "name": "NJ warehouse",
+                "parent_id": self.company_partner.id,
+                "type": "delivery",
+                "state_id": self.nj.id,
+            }
+        )
+        invoice = self._invoice()
+        invoice.partner_shipping_id = delivery
+        self.assertEqual(invoice.tax_exemption_id, cert)
+        self.assertEqual(invoice.tax_exemption_number, "NJ-1")
+
+    def test_only_a_manager_validates(self):
+        clerk = new_test_user(
+            self.env,
+            login="exemption-clerk",
+            groups="base.group_user,account.group_account_invoice",
+            company_id=self.env.company.id,
+            company_ids=[(6, 0, self.env.company.ids)],
+        )
+        cert = self._certificate().with_user(clerk)
+        cert.action_mark_signed()
+        with self.assertRaises(AccessError):
+            cert.action_validate()
+        with self.assertRaises(AccessError):
+            self.Exemption.with_user(clerk).create(
+                {
+                    "partner_id": self.company_partner.id,
+                    "reason_id": self.government.id,
+                    "state_ids": [(6, 0, [self.pa.id])],
+                    "state": "valid",
+                }
+            )
+
+    def test_plain_user_cannot_read_certificates(self):
+        employee = new_test_user(
+            self.env,
+            login="exemption-employee",
+            groups="base.group_user",
+            company_id=self.env.company.id,
+            company_ids=[(6, 0, self.env.company.ids)],
+        )
+        cert = self._certificate()
+        with self.assertRaises(AccessError):
+            cert.with_user(employee).read(["number"])
+
+    def test_state_transitions_are_guarded(self):
+        cert = self._certificate()
+        cert.action_validate()
+        cert.action_revoke()
+        with self.assertRaises(UserError):
+            cert.action_validate()
+        with self.assertRaises(UserError):
+            cert.action_revoke()
+
+    def test_ingest_signed_writes_only_document_fields(self):
+        cert = self._certificate()
+        cert.action_mark_signed()
+        other = self.env["res.partner"].create({"name": "Someone Else"})
+        cert._ingest_signed(
+            {"state": "valid", "partner_id": other.id, "scope": "single", "number": "1"}
+        )
+        self.assertEqual(cert.state, "signed")
+        self.assertEqual(cert.partner_id, self.company_partner)
+        self.assertEqual(cert.scope, "blanket")
+        self.assertEqual(cert.number, "1")
+
+    def test_branch_uses_its_parent_company_certificate(self):
+        branch = self.env["res.company"].create(
+            {"name": "Exemption Branch", "parent_id": self.env.company.id}
+        )
+        cert = self._certificate(company_id=self.env.company.id)
+        cert.action_validate()
+        self.assertEqual(
+            self.Exemption._resolve(self.contact, self.pa, self.today, company=branch),
+            cert,
         )

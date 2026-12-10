@@ -1,9 +1,7 @@
 id,name,model_id,group_id/id,operation,domain
-access_account_tax_exemption_user,account.tax.exemption user,account.tax.exemption,base.group_user,r,
 access_account_tax_exemption_invoice,account.tax.exemption invoice,account.tax.exemption,account.group_account_invoice,cru,
 access_account_tax_exemption_manager,account.tax.exemption manager,account.tax.exemption,account.group_account_manager,crud,
 account_tax_exemption_company_rule,Tax exemption: multi-company,account.tax.exemption,,crud,"['|', ('company_id', '=', False), ('company_id', 'parent_of', company_ids)]"
-access_account_tax_exemption_line_user,account.tax.exemption.line user,account.tax.exemption.line,base.group_user,r,
 access_account_tax_exemption_line_invoice,account.tax.exemption.line invoice,account.tax.exemption.line,account.group_account_invoice,crud,
 access_account_tax_exemption_reason_user,account.tax.exemption.reason user,account.tax.exemption.reason,base.group_user,r,
 access_account_tax_exemption_reason_manager,account.tax.exemption.reason manager,account.tax.exemption.reason,account.group_account_manager,crud,

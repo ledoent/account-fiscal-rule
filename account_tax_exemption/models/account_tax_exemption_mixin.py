@@ -22,6 +22,7 @@ class AccountTaxExemptionMixin(models.AbstractModel):
         readonly=False,
         copy=False,
         index="btree_not_null",
+        check_company=True,
     )
     tax_exemption_reason_id = fields.Many2one(
         related="tax_exemption_id.reason_id", string="Exemption Reason"
